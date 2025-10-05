@@ -1,0 +1,12 @@
+__pycache__/
+.venv/
+.env
+.ipynb_checkpoints/
+data/
+models/
+*.pyc
+.pytest_cache/
+
+# Ignore CSV files
+.csv
+.parquet
