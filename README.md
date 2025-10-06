@@ -1,28 +1,100 @@
-# IDS-MLP — Classification of Network Attacks (MLP)
+# 🧠 Network Intrusion Detection (IDS-MLP)
 
-Short description: Multiclass classification of network attacks using MLP. This repo is prepared for portfolio/GitHub publication.
+Этот проект — учебный пример для портфолио, где создаётся модель многослойного персептрона (MLP) для классификации сетевых атак на основе данных трафика из набора UNSW-Distrinet-CSE-CIC-IDS2018.
+Проект демонстрирует полный цикл: от загрузки и предобработки данных до обучения модели, визуализации результатов и сохранения артефактов.
 
-## Quick start
-1. Clone repository
-```bash
-git clone <REPO_URL>
+## 📂 Структура проекта
+```
+ids-mlp/
+│── data/                     # Данные (raw, processed, sample)
+│── models/                   # Сохранённые модели и энкодеры
+│── notebooks/                # Ноутбуки (EDA, эксперименты)
+│── reports/                  # Метрики и графики
+│── scripts/                  # train.py, evaluate.py, predict.py
+│── src/ids_mlp/              # Основной код пайплайна
+│   ├── data.py               # Загрузка и отбор признаков
+│   ├── preprocess.py         # Нормализация, кодирование, SMOTE
+│   ├── model.py              # Определение и обучение MLP
+│   ├── evaluate.py           # Метрики и визуализации
+│   └── utils.py              # Логирование, сохранение
+│── requirements.txt          # Зависимости
+└── README.md                 # Описание проекта
+```
+## 🚀 Быстрый старт
+
+1. Клонируйте репозиторий:
+```
+git clone https://github.com/username/ids-mlp.git
 cd ids-mlp
-python -m venv .venv
-source .venv/bin/activate  # or .venv\Scripts\activate on Windows
+```
+
+2. Установите зависимости:
+```
 pip install -r requirements.txt
 ```
-2. Place dataset parquet files into `data/raw/` (DO NOT commit raw data to Git)
-3. Run a sample training (small sample):
-```bash
-python scripts/train.py --data-dir data/raw --sample-size 10000 --out models/mlp_sample.joblib
+
+3. Поместите один или несколько файлов .parquet в папку:
 ```
-4. EDA: open `notebooks/EDA.ipynb` (notebook is for exploration only)
+data/raw/
+```
 
-## Results
-Add metrics, confusion matrix and sample outputs here after training.
+4. Запустите обучение:
+```
+python scripts/train.py --data_path data/raw/traffic.parquet --balance
+```
 
-## Structure
-See repository tree in the template.
+## 📊 Разведочный анализ данных (EDA)
 
-## License
-MIT
+В ноутбуке notebooks/EDA.ipynb показаны:
+
+* распределение признаков и меток;
+* корреляции и выбросы;
+* баланс классов;
+* визуализация сетевого трафика и примеры атак.
+
+## ⚙️ Подход и особенности
+
+Для построения устойчивой классификационной модели использованы:
+
+1) Многослойный персептрон (MLPClassifier) из scikit-learn.
+
+2) Нормализация признаков (StandardScaler) и кодирование меток (LabelEncoder).
+
+3) Балансировка классов через SMOTE (oversampling).
+
+4) Оценка качества — Accuracy, F1-score, Confusion Matrix, Loss Curve.
+
+5) Permutation Importance для анализа вклада признаков.
+
+6) Автоматическое сохранение модели, энкодера и скейлера в models/.
+
+## 📈 Пример результата
+
+ДОБАВИТЬ
+
+## 🔧 Технологический стек
+
+- Python 3.10+
+
+- pandas, numpy
+
+- scikit-learn
+
+- imbalanced-learn
+
+- matplotlib, seaborn
+
+## 📌 О проекте
+
+Проект создан как демонстрационный для портфолио.
+Он показывает умение:
+
+* работать с большими датасетами (.parquet, ~100K+ записей);
+
+* готовить и нормализовать данные;
+
+* строить и оптимизировать модели MLP;
+
+* анализировать результаты и визуализировать метрики;
+
+* оформлять ML-проект в структуре, готовой к публикации на GitHub.
