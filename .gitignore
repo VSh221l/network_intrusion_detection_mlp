@@ -10,3 +10,6 @@ models/
 # Ignore CSV files
 .csv
 .parquet
+
+.ai
+

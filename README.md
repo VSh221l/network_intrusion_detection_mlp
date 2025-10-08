@@ -6,17 +6,20 @@
 ## 📂 Структура проекта
 ```
 ids-mlp/
-│── data/                     # Данные (raw, processed, sample)
+│── data/                     # Данные (raw, processed)
+│   │── raw/                  # исходные parquet-файлы
+│   │── processed/            # собранный и проверенный датасет
 │── models/                   # Сохранённые модели и энкодеры
 │── notebooks/                # Ноутбуки (EDA, эксперименты)
-│── reports/                  # Метрики и графики
-│── scripts/                  # train.py, evaluate.py, predict.py
-│── src/ids_mlp/              # Основной код пайплайна
+│── scripts/                  # Дополнительные скрипты
+│   ├── prepare_data.py       # Предобработка исходных источников (ETL - Extract, Transform, Load)
+│── ids_mlp/                  # Основной код пайплайна
 │   ├── data.py               # Загрузка и отбор признаков
 │   ├── preprocess.py         # Нормализация, кодирование, SMOTE
 │   ├── model.py              # Определение и обучение MLP
 │   ├── evaluate.py           # Метрики и визуализации
 │   └── utils.py              # Логирование, сохранение
+│── train.py                  # Запуск обучения
 │── requirements.txt          # Зависимости
 └── README.md                 # Описание проекта
 ```
