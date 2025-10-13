@@ -71,7 +71,7 @@ data/raw/
 
 4. Запустите обучение:
 ```
-python scripts/train.py --data_path data/raw/traffic.parquet
+python train.py
 ```
 
 5. Проверьте отчёты:
