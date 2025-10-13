@@ -22,7 +22,6 @@ def load_and_prepare_dataset(
     test_parquet_path: str = "data/test",
     sample_per_class: int = 12000,
     balance: bool = True,
-    num_test_files: int = 10,
 ):
     """
     Вычисляет Family из Label и собирает тренировочную выборку из всех parquet-файлов с равномерным
@@ -54,8 +53,6 @@ def load_and_prepare_dataset(
             try:
                 # читаем и проверяем структуру
                 logger.info(f"📄 Обрабатываем {f.name}")
-                meta = pq.ParquetFile(f)
-                cols = meta.schema.names
                 part = load_data(str(f))
 
                 # создаём Family
@@ -122,12 +119,6 @@ def load_and_prepare_dataset(
 
     y_test, test_df = encode_labels_with_encoder(test_df, target_col="Family")
     X_test = test_df.drop(columns=["Family", "Label"], errors="ignore")
-
-
-
-    # X_train, X_test, y_train, y_test = train_test_split(
-    #     X, y, test_size=0.25, random_state=42, stratify=y
-    # )
 
 
     logger.info(f"✅ Train: {X_train.shape}, Test: {X_test.shape}")
