@@ -1,79 +1,78 @@
 """
-train.py — основной скрипт для обучения модели IDS-MLP.
+train.py — обучение RandomForest / CatBoost на IDS-датасете.
 """
-
-import argparse
+from catboost import CatBoostClassifier
 import logging
 import pickle
 from pathlib import Path
-from sklearn.model_selection import train_test_split
-
-from ids_mlp.data import load_data, split_features_labels
-from ids_mlp.preprocess import preprocess_features, encode_labels, balance_data
-from ids_mlp.model import create_model, train_model, save_model
-from ids_mlp.evaluate import evaluate_model
-
-
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s — %(levelname)s — %(message)s",
-)
+import matplotlib.pyplot as plt
+import seaborn as sns
+import numpy as np
+from sklearn.ensemble import RandomForestClassifier
+from src_ML.preprocess import normilize_data
+from scripts.prepare_data import load_and_prepare_dataset
+from scripts.split_files import split_parquet_dataset
+from src_ML.evaluate import evaluate_model
 
 
-def main(args: argparse.Namespace) -> None:
-    """
-    Основной конвейер обучения MLP-классификатора.
+logging.basicConfig(level=logging.INFO, format="%(asctime)s — %(levelname)s — %(message)s")
+logger = logging.getLogger(__name__)
 
-    Args:
-        args (argparse.Namespace): параметры командной строки.
-    """
-    # === Загрузка данных ===
-    df = load_data(args.data_path, sample_size=args.sample_size)
-    X, y = split_features_labels(df, args.target_col)
+def main():
+    logger.info("🚀 Запуск обучения классической ML-модели")
 
-    # === Предобработка ===
-    X_scaled = preprocess_features(X, save_dir=args.models_dir)
-    y_encoded = encode_labels(y, save_dir=args.models_dir)
-
-    # === Балансировка ===
-    if args.balance:
-        X_scaled, y_encoded = balance_data(X_scaled, y_encoded)
-
-    # === Разделение данных ===
-    X_train, X_test, y_train, y_test = train_test_split(
-        X_scaled, y_encoded, test_size=0.2, random_state=42, stratify=y_encoded
+    X_train, X_test, y_train, y_test = load_and_prepare_dataset(
+        train_parquet_path="data/train",
+        sample_per_class=50000,
+        balance=False
     )
 
-    # === Создание и обучение модели ===
-    model = create_model()
-    trained_model = train_model(model, X_train, y_train)
-    save_model(trained_model, Path(args.models_dir) / "mlp_model.pkl")
+    X_train_scaled, X_test_scaled = normilize_data(X_train, X_test)
 
-    # === Оценка ===
-    encoder_path = Path(args.models_dir) / "encoder.pkl"
-    with open(encoder_path, "rb") as f:
-        encoder = pickle.load(f)
+    use_catboost = False
+    if use_catboost:
+        logger.info("🌿 Обучение CatBoostClassifier")
+        model = CatBoostClassifier(
+            iterations=300,
+            depth=8,
+            learning_rate=0.1,
+            loss_function="MultiClass",
+            eval_metric="Accuracy",
+            task_type="CPU",
+            verbose=50,
+            auto_class_weights='Balanced'
+        )
+        model.fit(X_train_scaled, y_train)
+    else:
+        logger.info("🌲 Обучение RandomForestClassifier")
+        model = RandomForestClassifier(
+            n_estimators=200,
+            class_weight="balanced_subsample",
+            max_depth=50,
+            n_jobs=-1,
+            random_state=42,
+            verbose=1
+        )
+        model.fit(X_train_scaled, y_train)
 
-    acc, _ = evaluate_model(
-        trained_model,
-        X_test,
-        y_test,
-        label_encoder=encoder,
-        save_dir=args.reports_dir,
-    )
+    Path("models").mkdir(exist_ok=True)
+    with open("models/ml_model.pkl", "wb") as f:
+        pickle.dump(model, f)
+    logger.info("💾 Модель сохранена в models/ml_model.pkl")
 
-    logging.info(f"✅ Финальная точность модели: {acc:.4f}")
+    evaluate_model(model, X_test_scaled, y_test)
 
+    # Проверим уникальные Flow ID (если есть)
+    if "Flow ID" in X_train.columns:
+        overlap_flows = set(X_train["Flow ID"]).intersection(set(X_test["Flow ID"]))
+        print(f"🔍 Пересечение Flow ID между train и test: {len(overlap_flows)}")
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Train IDS-MLP model")
-
-    parser.add_argument("--data_path", type=str, required=True, help="Путь к parquet-файлу")
-    parser.add_argument("--target_col", type=str, default="label", help="Имя колонки метки класса")
-    parser.add_argument("--sample_size", type=int, default=100_000, help="Размер подвыборки")
-    parser.add_argument("--balance", action="store_true", help="Применять ли балансировку классов")
-    parser.add_argument("--models_dir", type=str, default="models", help="Папка для сохранения моделей")
-    parser.add_argument("--reports_dir", type=str, default="reports", help="Папка для сохранения отчётов")
-
-    args = parser.parse_args()
-    main(args)
+    split_parquet_dataset(
+        input_dir="data/raw",
+        train_dir="data/train",
+        test_dir="data/test",
+        test_size=0.2,
+        random_state=37
+    )
+    main()

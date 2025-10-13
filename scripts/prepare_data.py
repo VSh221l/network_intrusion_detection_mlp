@@ -1,150 +1,137 @@
 """
-prepare_data.py — сборка и предварительная проверка датасета CICIDS 2018.
-
-Назначение:
-    - Проверяет корректность parquet-файлов.
-    - Загружает данные из каждого файла.
-    - Делает подвыборку (по sample_per_file).
-    - Объединяет всё в один DataFrame.
-    - Сохраняет итоговый parquet в data/processed/.
-    - Печатает базовую статистику и распределение классов.
-
-Использование:
-    python prepare_data.py
+prepare_data.py — объединяет загрузку, маппинг, балансировку и деление на train/test.
+Поддерживает два режима:
+  • balance=True  → равномерное распределение по классам (для чистоты обучения);
+  • balance=False → реальное распределение классов (для оценки в реальных условиях).
 """
 
+import logging
+from pathlib import Path
+import random
 import pandas as pd
 import pyarrow.parquet as pq
-from pathlib import Path
-from tqdm import tqdm
-import logging
-from typing import List, Optional
+from src_ML.data import load_data
+from scripts.mapping import map_attack_family
+from src_ML.preprocess import encode_labels, encode_labels_with_encoder
 
-# === Настройки логирования ===
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s — %(levelname)s — %(message)s",
-)
 logger = logging.getLogger(__name__)
 
 
-# === Проверка валидности parquet-файла ===
-def is_valid_parquet(path: Path) -> bool:
+def load_and_prepare_dataset(
+    train_parquet_path: str = "data/raw",
+    test_parquet_path: str = "data/test",
+    sample_per_class: int = 12000,
+    balance: bool = True,
+    num_test_files: int = 10,
+):
     """
-    Проверяет, что файл начинается и заканчивается сигнатурой 'PAR1'.
-
-    Args:
-        path (Path): путь к файлу
-
-    Returns:
-        bool: True, если файл корректный parquet.
+    Вычисляет Family из Label и собирает тренировочную выборку из всех parquet-файлов с равномерным
+    количеством строк по каждому классу Family (по sample_per_class строк на класс),
+    и тестовую выборку из одного случайно выбранного файла (или нескольких).
     """
-    try:
-        with open(path, "rb") as f:
-            head = f.read(4)
-            f.seek(-8, 2)
-            tail = f.read(8)
-        return b"PAR1" in head and b"PAR1" in tail
-    except Exception:
-        return False
 
+    folder = Path(train_parquet_path)
+    files = sorted(folder.glob("*.parquet"))
+    if not files:
+        raise FileNotFoundError(f"❌ Нет файлов в {folder.resolve()}")
 
-# === Основная функция объединения parquet-файлов ===
-def merge_parquet_files(
-    src_dir: str | Path,
-    dst_path: str | Path,
-    sample_per_file: Optional[int] = 100_000,
-) -> pd.DataFrame:
-    """
-    Объединяет parquet-файлы из директории в единый датасет.
+    # === Выбор test-файлов ===
+    train_files = [f for f in files]
+    logger.info(f"🎓 Тренировочные файлы: {[f.name for f in train_files]}")
 
-    Args:
-        src_dir (str | Path): путь к папке с исходными parquet-файлами.
-        dst_path (str | Path): путь для сохранения объединённого parquet.
-        sample_per_file (int, optional): количество строк для подвыборки из каждого файла.
+    # === Сборка TRAIN ===
+    dfs = []
+    if balance:
+        target_classes = [
+            "Normal", "DoS", "DDoS", "DDoS/DoS",
+            "Botnet", "BruteForce", "Web", "Infiltration"
+        ]
+        counters = {cls: 0 for cls in target_classes}
+        total_target = sample_per_class * len(target_classes)
+        logger.info(f"⚖️ Балансировка: {sample_per_class}×{len(target_classes)} ≈ {total_target:,} строк")
 
-    Returns:
-        pd.DataFrame: объединённый датафрейм.
-    """
-    src_dir, dst_path = Path(src_dir), Path(dst_path)
-    src_dir.mkdir(parents=True, exist_ok=True)
-    dst_path.parent.mkdir(parents=True, exist_ok=True)
+        for f in files:
+            try:
+                # читаем и проверяем структуру
+                logger.info(f"📄 Обрабатываем {f.name}")
+                meta = pq.ParquetFile(f)
+                cols = meta.schema.names
+                part = load_data(str(f))
 
-    parquet_files: List[Path] = sorted(src_dir.glob("*.parquet"))
-    logger.info(f"🔍 Найдено parquet-файлов: {len(parquet_files)}")
+                # создаём Family
+                part["Family"] = part["Label"].apply(map_attack_family)
 
-    dfs: List[pd.DataFrame] = []
+                # подбираем недостающие строки
+                for fam in counters.keys():
+                    need = sample_per_class - counters[fam]
+                    if need <= 0:
+                        continue
 
-    for f in tqdm(parquet_files, desc="📂 Обработка файлов"):
-        try:
-            # Проверка валидности
-            if not is_valid_parquet(f):
-                logger.warning(f"⚠️ Пропуск: {f.name} — невалидный parquet-файл.")
-                continue
+                    subset = part[part["Family"] == fam]
+                    if subset.empty:
+                        continue
 
-            # Загрузка файла
-            pq_file = pq.ParquetFile(f)
-            cols = pq_file.schema.names
-            df_part = pd.read_parquet(f, columns=cols, engine="pyarrow")
+                    take = min(need, len(subset))
+                    sample = subset.sample(take, random_state=42)
+                    dfs.append(sample)
+                    counters[fam] += take
 
-            # Подвыборка (если файл слишком большой)
-            if sample_per_file and len(df_part) > sample_per_file:
-                df_part = df_part.sample(sample_per_file, random_state=42)
+                # выходим, если все собрали
+                if all(v >= sample_per_class for v in counters.values()):
+                    break
 
-            dfs.append(df_part)
-            logger.info(f"✅ {f.name}: {len(df_part)} строк, {len(cols)} колонок")
+            except Exception as e:
+                logger.warning(f"⚠️ Ошибка при обработке {f.name}: {e}")
 
-        except Exception as e:
-            logger.error(f"❌ Ошибка при чтении {f.name}: {e}")
-
-    if not dfs:
-        raise RuntimeError("🚫 Не найдено валидных parquet-файлов.")
-
-    # === Объединение всех частей ===
-    df_full = pd.concat(dfs, ignore_index=True)
-    df_full.to_parquet(dst_path, index=False)
-    logger.info(f"📦 Итоговый датасет сохранён в: {dst_path}")
-    logger.info(f"📊 Размер итогового DataFrame: {df_full.shape}")
-
-    # === Мини-EDA (краткий отчёт) ===
-    _print_data_summary(df_full)
-
-    return df_full
-
-
-# === Мини-EDA: быстрая статистика ===
-def _print_data_summary(df: pd.DataFrame) -> None:
-    """
-    Выводит базовую информацию о собранном датасете:
-    - количество строк и столбцов,
-    - наличие пропусков,
-    - распределение классов (если есть Label).
-    """
-    logger.info("📈 --- Краткий отчёт по данным ---")
-    logger.info(f"🔹 Число строк: {len(df):,}")
-    logger.info(f"🔹 Число признаков: {len(df.columns)}")
-
-    # Пропущенные значения
-    missing = df.isnull().sum().sum()
-    if missing > 0:
-        logger.warning(f"⚠️ Найдено {missing:,} пропущенных значений.")
+        if not dfs:
+            raise ValueError("❌ Балансировка не удалась — нет подходящих классов.")
+        train_df = pd.concat(dfs, ignore_index=True)
     else:
-        logger.info("✅ Пропущенные значения отсутствуют.")
+        dfs = []
+        for f in train_files:
+            part = load_data(str(f), sample_size=sample_per_class)
+            logger.info(part["Label"].value_counts())
+            part["Family"] = part["Label"].apply(map_attack_family)
+            dfs.append(part)
+        train_df = pd.concat(dfs, ignore_index=True)
+        logger.info(f"✅ Без балансировки. Объём: {len(train_df):,}")
 
-    # Распределение меток
-    if "Label" in df.columns:
-        label_dist = df["Label"].value_counts(normalize=True).head(15)
-        logger.info("📊 Топ-15 классов по частоте:")
-        for label, freq in label_dist.items():
-            logger.info(f"   {label:<40s} {freq:.3%}")
-    else:
-        logger.warning("⚠️ Колонка 'Label' не найдена — пропуск распределения.")
+    # === Сборка TEST ===
+    test_sample_per_class = int(sample_per_class*0.2)
+
+    folder = Path(test_parquet_path)
+    test_files = sorted(folder.glob("*.parquet"))
+
+    test_parts = []
+    if not files:
+        raise FileNotFoundError(f"❌ Нет файлов в {folder.resolve()}")
+    for f in test_files:
+        df = load_data(str(f), sample_size=test_sample_per_class) # равномерно заполняем тестовую выборку из каждого файла
+        logger.info(df["Label"].value_counts())
+        df["Family"] = df["Label"].apply(map_attack_family)
+        test_parts.append(df)
+    test_df = pd.concat(test_parts, ignore_index=True)
+
+    # === Разделение на признаки и метки ===
+    if "Family" not in df.columns:
+        raise KeyError("❌ Колонка 'Family' не найдена в данных после маппинга.")
+
+    # === Train/Test Split ===
+    X_train = train_df.drop(columns=["Family", "Label"], errors="ignore")
+    y_train = encode_labels(train_df, target_col="Family")
+
+    y_test, test_df = encode_labels_with_encoder(test_df, target_col="Family")
+    X_test = test_df.drop(columns=["Family", "Label"], errors="ignore")
 
 
-# === Точка входа ===
-if __name__ == "__main__":
-    merged_df = merge_parquet_files(
-        src_dir="data/raw",
-        dst_path="data/processed/merged_dataset.parquet",
-        sample_per_file=100_000,
-    )
+
+    # X_train, X_test, y_train, y_test = train_test_split(
+    #     X, y, test_size=0.25, random_state=42, stratify=y
+    # )
+
+
+    logger.info(f"✅ Train: {X_train.shape}, Test: {X_test.shape}")
+    logger.info(f"📈 Распределение train:\n{pd.Series(y_train).value_counts()}")
+    logger.info(f"📈 Распределение test:\n{pd.Series(y_test).value_counts()}")
+
+    return X_train, X_test, y_train, y_test
